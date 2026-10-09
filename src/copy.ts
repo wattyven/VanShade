@@ -289,4 +289,22 @@ export const copy = {
   switcherOther: 'Lot',
   metresAway: (m: number) => `${Math.round(m)} m away`,
   areaM2: (m2: number) => `${Math.round(m2).toLocaleString('en-CA')} m²`,
+  /** The Analysis chat (answers from Gemini, through proxy/gemini). */
+  analysis: {
+    reading: 'Reading this lot…',
+    notReady: 'Analysis can read the lot once its sun and shade are showing.',
+    errors: {
+      busy: 'Gemini is busy right now. Wait a moment and ask again.',
+      limit: "That's a lot of questions in a short time. Wait a minute, then ask again.",
+      failed: "The advisor didn't answer. Try again in a moment.",
+    },
+    chips: ['Where should I plant vegetables?', 'Where should I sit on a hot afternoon?', 'What should I be careful about?'],
+    /** For the advisor: what the sun classes mean, and where the hours are measured. */
+    classes: (full: number, part: number) => `Full sun is ${full} hours a day or more, part sun ${part} to ${full} hours, and less than that is shade.`,
+    measuredAt: {
+      bed: 'garden bed, 0.3 m above the ground',
+      seated: 'seated height, 1.2 m',
+      surface: 'just above the roof or deck surface',
+    },
+  },
 };

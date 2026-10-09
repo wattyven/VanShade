@@ -20,6 +20,7 @@ import { findSpots, quantile, type Spot, type Spots } from './engine/spots';
 import { localSunshine, type Sunshine } from './weather/sunshine';
 import { applyAffine, gridToLocalAffine } from './geo/gridAffine';
 import { mapGeometry, polygonsOf, type Position } from './geo/polygon';
+import type { InsightFacts } from './insight';
 import type { LotScene } from './scene/view3d';
 import { isLowPower, webglAvailable } from './scene/webgl';
 import { hatchMaskRgba, maskBounds, stretchScale, type CellGrid } from './ui/cellPaint';
@@ -144,6 +145,8 @@ export class Analysis {
   onPhotoChange: () => void = () => {};
   /** Called when the elevation choice or the change overlay changes (for the shareable URL). */
   onSourceChange: () => void = () => {};
+  /** Called when a sun result is on screen (the Analysis button). */
+  onResult: () => void = () => {};
 
   constructor(
     private map: LotCanvas,
@@ -791,6 +794,28 @@ export class Analysis {
     this.renderDebug();
     this.els.readout.textContent = copy.inspector.hint;
     this.refreshInspector();
+    if (this.result && this.result.kind !== 'inspect') this.onResult();
+  }
+
+  /** The current lot, in words, for the Analysis chat. Null until a sun result exists. */
+  insight(): InsightFacts | null {
+    const r = this.result;
+    if (!r || r.kind === 'inspect') return null;
+    const s = this.state();
+    const fact = (key: string) => this.lotEls.facts.querySelector(`dd[data-key="${key}"]`)?.textContent ?? '';
+    const thresholds = s.mode === 'season' || s.mode === 'day' ? copy.analysis.classes(s.fullSunH, s.partSunH) : '';
+    return {
+      address: this.lotEls.heading.textContent ?? '',
+      jurisdiction: fact('jurisdiction'),
+      area: fact('area'),
+      showing: this.contextText(s),
+      measuredAt: copy.analysis.measuredAt[s.observer],
+      headline: this.headlineText().replaceAll('**', ''),
+      summary: this.els.summary.textContent?.trim() ?? '',
+      lidar: this.vintageText,
+      thresholds,
+      notices: [...this.lotEls.notices.querySelectorAll('li')].map((li) => li.textContent?.trim() ?? '').filter((t) => t.length > 0),
+    };
   }
 
   /** Keep an open inspector in step with the current mode, dates and thresholds. */
