@@ -122,7 +122,7 @@ The embed keeps the 3D view and the result, credits the data, and links to the f
 ## How it works
 
 ```
-address ─▶ BC Address Geocoder (parcel point) ─▶ ParcelMap BC WFS (lot polygon)
+address ─▶ BC Address Geocoder (parcel point) ─▶ ParcelMap BC WFS (lot polygon; our monthly copy if it has a gap or is down)
         ─▶ NRCan HRDEM 1 m LiDAR surface (DSM) for the lot + 200 m, ground (DTM) near the lot
         ─▶ Web Worker: horizon precompute ─▶ SunCalc sun positions ─▶ hours of direct sun per cell
         ─▶ three.js view (true north up)
@@ -172,7 +172,7 @@ The app's **About accuracy** panel has the details.
 | Data | Source | Licence |
 |---|---|---|
 | Addresses | BC Address Geocoder | Open Government Licence – British Columbia |
-| Lot lines | ParcelMap BC (DataBC WFS); where it has no lot at an address, the municipality's own lot map (13 municipalities, listed in the app's About panel) | Open Government Licence – British Columbia; each municipality's Open Government Licence (CC BY for Vancouver) |
+| Lot lines | ParcelMap BC (DataBC WFS); where it has no lot at an address or doesn't answer, our monthly copy of it, then the municipality's own lot map (13 municipalities, listed in the app's About panel) | Open Government Licence – British Columbia; each municipality's Open Government Licence (CC BY for Vancouver) |
 | Elevation | NRCan High Resolution Digital Elevation Model (HRDEM) 1 m mosaic, and CanElevation LiDAR point clouds | Open Government Licence – Canada |
 | Newer elevation | LidarBC 1 m surface and ground models (2024, 2025), read through [a small CORS proxy](proxy/lidarbc) | Open Government Licence – British Columbia |
 | Aerial photos | Each municipality's orthophoto service (list in the app's About panel) | Each municipality's Open Government Licence |
@@ -222,7 +222,7 @@ Every push to `main` runs CI:
 
 | Path | What's there |
 |---|---|
-| `src/data/` | geocoder, ParcelMap BC, scope rules (Metro Vancouver jurisdictions) |
+| `src/data/` | geocoder, ParcelMap BC and our copy of it, municipal lot maps, scope rules (Metro Vancouver jurisdictions) |
 | `src/elevation/` | STAC lookup, pixel windows, COG reads, LiDAR vintage, point clouds and LidarBC (the sharper surfaces) |
 | `src/imagery/` | municipal aerial photos: sources, fetching, placement |
 | `src/weather/` | typical weather: airport sunshine normals and the local cloud pattern |

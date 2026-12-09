@@ -1,4 +1,4 @@
-// JSON GET with an in-memory LRU cache, in-flight de-duplication and abort/timeout handling.
+// JSON GET (plain or gzipped) with an in-memory LRU cache, in-flight de-duplication and abort/timeout handling.
 // Deliberately never sets `referrerPolicy`: the DataBC WFS only sends CORS headers when the
 // browser includes a Referer (see docs/DATA_SOURCES.md §3).
 import { REQUEST_TIMEOUT_MS } from '../config';
@@ -57,7 +57,30 @@ export interface GetOptions {
  * Callers sharing a URL share one network request. Aborting one caller only rejects that
  * caller; the request itself is cancelled once every waiting caller has aborted.
  */
-export function getJson<T>(url: string, { signal, timeoutMs = REQUEST_TIMEOUT_MS }: GetOptions = {}): Promise<T> {
+export function getJson<T>(url: string, opts: GetOptions = {}): Promise<T> {
+  return getCached<T>(url, async (res) => {
+    if (!res.ok) throw new HttpError(res.status, url);
+    return res.json() as Promise<unknown>;
+  }, opts);
+}
+
+/**
+ * A gzipped JSON file served as plain bytes (GitHub Pages sends `.gz` files without `Content-Encoding`), or null
+ * where there's none (404). Cached and shared like `getJson`.
+ */
+export function getGzipJson<T>(url: string, opts: GetOptions = {}): Promise<T | null> {
+  return getCached<T | null>(url, async (res) => {
+    if (res.status === 404) return null;
+    if (!res.ok) throw new HttpError(res.status, url);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    // A server or proxy that adds Content-Encoding has the browser unzip it already.
+    const gzipped = bytes[0] === 0x1f && bytes[1] === 0x8b;
+    const text = gzipped ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(bytes);
+    return JSON.parse(text) as unknown;
+  }, opts);
+}
+
+function getCached<T>(url: string, read: (res: Response) => Promise<unknown>, { signal, timeoutMs = REQUEST_TIMEOUT_MS }: GetOptions): Promise<T> {
   if (signal?.aborted) return Promise.reject(abortError());
   if (cache.has(url)) {
     const value = cache.get(url);
@@ -75,10 +98,7 @@ export function getJson<T>(url: string, { signal, timeoutMs = REQUEST_TIMEOUT_MS
       controller.abort();
     }, timeoutMs);
     const promise = fetch(url, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new HttpError(res.status, url);
-        return res.json() as Promise<unknown>;
-      })
+      .then(read)
       .then((value) => {
         remember(url, value);
         return value;

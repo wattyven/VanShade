@@ -36,6 +36,20 @@ export const MIN_CONFIDENT_SCORE = 70;
 /** Buffered parcel search radius (EPSG:3005 metres) when the point hits no lot. 15 m worked in Phase 0. */
 export const PARCEL_BUFFER_M = 15;
 
+/**
+ * Our monthly copy of ParcelMap BC's Metro Vancouver lots, built in the DataBC-Lot-Backup repository: XYZ tiles of
+ * gzipped GeoJSON, asked when the live layer has no lot at an address or doesn't answer (docs/DATA_SOURCES.md §3.2).
+ * A tile holds every lot within `marginM` of it; most are in zoom 16 tiles, large ones in zoom 12.
+ */
+export const PARCEL_BACKUP = {
+  url: 'https://wattyven.github.io/DataBC-Lot-Backup/',
+  fineZoom: 16,
+  coarseZoom: 12,
+  marginM: 25,
+  /** If ParcelMap BC hasn't answered by then, start fetching the copy, so a slow failure costs less. */
+  hedgeMs: 4_000,
+} as const;
+
 /** Every address point near a position: the neighbours an estimated outline is cut against. */
 export const GEOCODER_NEAR_URL = 'https://geocoder.api.gov.bc.ca/sites/near.json';
 /**

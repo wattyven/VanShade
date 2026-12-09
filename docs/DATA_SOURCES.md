@@ -216,14 +216,15 @@ Responses took 30–100 ms.
 - So the app showed a neighbour's lot with the "nearest lot" notice, and no alternatives.
 
 **What `findLot` (`data/parcels.ts`) now does for an exact point in no lot (more than 2 m from one):**
-1. Asks the municipality's own lot map (`data/municipalLots.ts`), matched by jurisdiction like the aerial photos.
-2. Failing that, estimates the outline (`data/lotEstimate.ts`):
+1. Asks our copy of ParcelMap BC (§3.2).
+2. Failing that, asks the municipality's own lot map (`data/municipalLots.ts`), matched by jurisdiction like the aerial photos.
+3. Failing that, estimates the outline (`data/lotEstimate.ts`):
    - a 40 m square around the point, cut halfway to each neighbouring address point from the geocoder's `sites/near.json`;
    - this is the Voronoi cell of the address points;
    - on a DNV street where the District's map had every lot, it overlapped the real lots by 0.68 on average (intersection over union; 0.60 at a 30 m square, 0.61 at 60 m).
-3. ParcelMap's buffered lots stay on offer in the lot switcher after either.
+4. ParcelMap's buffered lots stay on offer in the lot switcher after any of these.
 
-Block and street matches keep the buffered search.
+Block and street matches keep the buffered search, and ask our copy only when that finds nothing.
 
 **Municipal lot maps (`LOT_SOURCES`), verified 2026-10-12:**
 - Each is an ArcGIS layer that answers `geometryType=esriGeometryPoint&inSR=4326&outSR=4326&f=geojson` with `outFields=OBJECTID`.
@@ -258,6 +259,28 @@ Block and street matches keep the buffered search.
 - UBC / Electoral Area A: only a personal upload.
 
 Never show a PID field from any of these (e.g. `PID`, `LTO_PID`, `PRCL_KEY`); the client asks for `OBJECTID` and the strata field only.
+
+### 3.2 Our copy of ParcelMap BC (2026-12-09)
+
+A monthly snapshot of the public layer's Metro Vancouver lots, built in the `wattyven/DataBC-Lot-Backup` repository and published on its GitHub Pages site, `https://wattyven.github.io/DataBC-Lot-Backup/` (`PARCEL_BACKUP` in `config.ts`; client: `data/parcelBackup.ts`). Its `manifest.json` lists the counts per municipality and what changed since the last snapshot.
+
+**Format:** standard XYZ tiles of gzipped GeoJSON, `tiles/{z}/{x}/{y}.json.gz`.
+- Most lots are in zoom 16 tiles (about 400 m across here); lots that would touch more than 4 of those are in zoom 12 tiles instead.
+- A tile holds every lot whose bounding box comes within 25 m of it. So the point's zoom 16 tile and its zoom 12 tile answer both of the live layer's questions (INTERSECTS, and DWITHIN 15 m).
+- Features keep the WFS's id and properties (`PARCEL_FABRIC_POLY_ID` and the fields `PARCEL_PROPERTIES` asks for), in EPSG:4326, lon first.
+- A tile with no lots isn't published: GitHub Pages answers 404, which means "no lots here".
+- Pages sends `.gz` files as `application/gzip` with no `Content-Encoding`, so `getJson`'s sibling `getGzipJson` (`data/http.ts`) unzips them with `DecompressionStream`. ACAO is `*`.
+- `snapshot.json` holds `downloadedAt`, for the notice's date.
+- The first snapshot: 1,061,170 lots in 11,152 tiles, 128.5 MB.
+
+**When it's asked:**
+- an exact address point with no lot in the live layer (more than 2 m from one);
+- a block or street match whose buffered search found nothing;
+- the live layer failing (HTTP error, timeout, or the JSONP fallback failing too).
+
+If the live layer hasn't answered after 4 s, the copy's tiles are fetched in the background, so a slow failure doesn't wait twice. The axis-order guard (`ParcelAxisError`) is never answered from the copy. With both the live layer and the copy failing, the app says ParcelMap BC can't be reached.
+
+**Refresh guards:** the monthly refresh keeps the previous snapshot, and opens an issue, if the new one has lost more than 1% of all lots, 3% of a municipality's, or 10% of any 1.6 km area's, is well below its peak, is missing a field, or has more than 20% of its lots reshaped. So a ParcelMap BC outage like October 2026's doesn't reach the copy.
 
 ## 4. NRCan HRDEM 1 m mosaic
 
@@ -446,6 +469,7 @@ So the geocoder and a plain WFS `fetch` work from `https://wattyven.github.io`, 
 | S3 COPC point clouds (Range) | `*` | ✅ | §7.3 |
 | LidarBC object store | none, preflight 403 | ❌ | read through `proxy/lidarbc` (§7.1) |
 | Municipal orthophoto services (11) | reflects origin (Delta `*`) | ✅ | §7.6 |
+| Our ParcelMap BC copy (GitHub Pages) | `*` | ✅ | §3.2 |
 
 ## 6. Rate limits and licences
 
@@ -453,6 +477,7 @@ So the geocoder and a plain WFS `fetch` work from `https://wattyven.github.io`, 
 |---|---|---|
 | BC Address Geocoder | 3,000 req/min, keyless | Open Government Licence – British Columbia |
 | ParcelMap BC (DataBC WFS) | gateway 60,000 req/s | Open Government Licence – British Columbia. Not a legal survey. |
+| Our ParcelMap BC copy (GitHub Pages) | Pages' soft limit of 100 GB a month | Open Government Licence – British Columbia (the same data) |
 | HRDEM mosaic (STAC, S3, WCS) | none published | Open Government Licence – Canada 2.0. Contains information licensed under the OGL-Canada. |
 | NRCan CanElevation point clouds (S3) | none published | Open Government Licence – Canada 2.0 |
 | LidarBC rasters (via our proxy) | none published; Cloudflare free plan allows 100,000 requests/day | Open Government Licence – British Columbia |

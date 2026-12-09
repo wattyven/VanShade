@@ -60,6 +60,9 @@ export const copy = {
   } satisfies Record<ParcelNotice, string>,
   /** The lot-lines caveat when the outline came from a municipality's own map. */
   municipalLines: (owner: string) => `Lot lines come from the ${owner}'s map. They're approximate, not a legal survey.`,
+  /** The lot-lines caveat when the outline came from our copy of ParcelMap BC (`date`: "2026-12-09"). */
+  backupLines: (date?: string) =>
+    `ParcelMap BC didn't have this lot just now, so the lot lines come from our ${date ? `${fmtDate(date)} ${date.slice(0, 4)} ` : ''}copy of it. They're approximate, not a legal survey.`,
   facts: {
     jurisdiction: 'Municipality',
     area: 'Lot area',
@@ -126,7 +129,8 @@ export const copy = {
     about: (items: string[]) => `Aerial photos come from each municipality's open data: ${items.join('; ')}.`,
   },
   /** About panel: the municipal lot maps asked where ParcelMap BC has no lot. */
-  lotSourcesAbout: (items: string[]) => `Where ParcelMap BC has no lot at an address, lot lines come from the municipality's own map: ${items.join('; ')}.`,
+  lotSourcesAbout: (items: string[]) =>
+    `Where ParcelMap BC has no lot at an address, lot lines come from our monthly copy of it (Open Government Licence – British Columbia), or the municipality's own map: ${items.join('; ')}.`,
   lidarFact: 'LiDAR from',
   lidarValue: (label: string, date: string) => `${date.slice(0, 4)} (${label})`,
   tipsLink: 'How to read this',

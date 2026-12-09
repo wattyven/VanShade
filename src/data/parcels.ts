@@ -1,5 +1,5 @@
 // ParcelMap BC lot lookup (docs/DATA_SOURCES.md §3).
-import { METRO_REGIONAL_DISTRICT, PARCEL_BUFFER_M, PARCEL_LAYER, PARCEL_PROPERTIES, WFS_URL } from '../config';
+import { METRO_REGIONAL_DISTRICT, PARCEL_BACKUP, PARCEL_BUFFER_M, PARCEL_LAYER, PARCEL_PROPERTIES, WFS_URL } from '../config';
 import { localFrame } from '../geo/local';
 import { distanceToGeometry, geometryArea, geometryKey, mapGeometry, type AreaGeometry, type Position } from '../geo/polygon';
 import { toBcAlbers } from '../geo/proj';
@@ -7,6 +7,7 @@ import { getJson, isAbortError } from './http';
 import { jsonpViaSandbox } from './jsonp';
 import { estimateLot, neighbourPoints } from './lotEstimate';
 import { MUNICIPAL_ID_BASE, findMunicipalLots, lotSourceFor } from './municipalLots';
+import { backupFeatures } from './parcelBackup';
 
 export interface Parcel {
   id: number;
@@ -24,13 +25,15 @@ export interface Parcel {
   distanceM: number;
   /** How many identical polygons were folded into this one (strata stack one per unit). */
   duplicates: number;
-  /** Where the outline came from when it isn't ParcelMap BC: a municipality's lot map, or our estimate. */
-  origin?: 'municipal' | 'estimate';
+  /** Where the outline came from when it isn't live ParcelMap BC: our copy of it, a municipality's lot map, or our estimate. */
+  origin?: 'backup' | 'municipal' | 'estimate';
   /** The municipal lot map's publisher, for the notice. */
   sourceName?: string;
+  /** When our copy of ParcelMap BC was taken ("2026-12-09"), for the notice. */
+  snapshotDate?: string;
 }
 
-export type LookupMethod = 'intersects' | 'buffer' | 'municipal' | 'estimate';
+export type LookupMethod = 'intersects' | 'buffer' | 'backup' | 'municipal' | 'estimate';
 
 export interface ParcelLookup {
   method: LookupMethod;
@@ -52,6 +55,8 @@ const DEPRIORITISED_CLASSES = new Set(['interest', 'road', 'right of way', 'air 
 const CONTAINS_TOLERANCE_M = 0.5;
 /** An exact address point this close to a lot is on its edge: that lot is the address's, not a neighbour's. */
 const ON_EDGE_M = 2;
+/** Our copy's stand-in for the WFS's INTERSECTS: the point is in the lot or on its line. */
+const INTERSECTS_M = 0.01;
 /** The estimated outline's id, clear of ParcelMap BC's and the municipal ones. */
 export const ESTIMATE_LOT_ID = MUNICIPAL_ID_BASE - 1;
 
@@ -87,11 +92,11 @@ export function bufferFilter(lonLat: Position, metres = PARCEL_BUFFER_M): string
 export const intersectsUrl = (lonLat: Position) => wfsUrl(intersectsFilter(lonLat), 10, 'json');
 export const bufferUrl = (lonLat: Position) => wfsUrl(bufferFilter(lonLat), 20, 'json');
 
-interface RawParcelFeature {
+export interface RawParcelFeature {
   geometry?: { type?: string; coordinates?: unknown } | null;
   properties?: Record<string, unknown>;
 }
-interface RawCollection {
+export interface RawCollection {
   features?: RawParcelFeature[];
 }
 
@@ -177,15 +182,61 @@ export interface LotQuery {
 
 const isLotLike = (p: Parcel) => classRank(p) === 0;
 
+/** Whether a lookup found the address's lot: any lot for a guessed point, a real lot at (or on the edge of) an exact one. */
+const hasLot = (found: ParcelLookup, q: LotQuery) =>
+  q.approximate ? found.candidates.length > 0 : found.candidates.some((p) => isLotLike(p) && p.distanceM <= ON_EDGE_M);
+
 /**
- * The lot for an address. ParcelMap BC first. Its public layer has gaps, so when an exact address point is in
- * no lot there, the municipality's own lot map is asked, and failing that the outline is estimated from the
- * neighbouring addresses. ParcelMap's nearby lots stay on offer after either.
+ * The lot for an address. Live ParcelMap BC first. Its public layer has gaps and outages, so when it has no lot at
+ * the address (or doesn't answer) our copy of it is asked; when that has none either, an exact address point gets
+ * the municipality's own lot map, and failing that an outline estimated from the neighbouring addresses. The live
+ * layer's nearby lots stay on offer after any of these.
  */
 export async function findLot(q: LotQuery, { signal }: { signal?: AbortSignal } = {}): Promise<ParcelLookup> {
-  const found = await findParcels(q.lonLat, { signal });
-  if (q.approximate || found.candidates.some((p) => isLotLike(p) && p.distanceM <= ON_EDGE_M)) return found;
-  const others = found.candidates;
+  // Fetch the copy's tiles early if the live layer is slow; the later call shares the request.
+  const hedge = setTimeout(() => void findBackupParcels(q.lonLat).catch(() => undefined), PARCEL_BACKUP.hedgeMs);
+  let live: ParcelLookup | null = null;
+  let liveError: unknown;
+  try {
+    live = await findParcels(q.lonLat, { signal });
+  } catch (e) {
+    if (isAbortError(e) || e instanceof ParcelAxisError) throw e;
+    liveError = e;
+  } finally {
+    clearTimeout(hedge);
+  }
+  if (live && hasLot(live, q)) return live;
+
+  let copy: ParcelLookup | null = null;
+  try {
+    copy = await findBackupParcels(q.lonLat, signal);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (!live) throw liveError; // neither answered: say ParcelMap BC is down
+    console.warn(e);
+  }
+  const others = live?.candidates ?? [];
+  if (copy && hasLot(copy, q)) {
+    const ids = new Set(copy.candidates.map((p) => p.id));
+    return { method: 'backup', candidates: [...copy.candidates, ...others.filter((p) => !ids.has(p.id))] };
+  }
+  const fallback = live ?? copy!; // one of them answered
+  if (q.approximate) return fallback;
+  return municipalOrEstimate(q, fallback.candidates, signal);
+}
+
+/** Our copy of ParcelMap BC, asked the live layer's two questions: the lots at the point, else those within 15 m. */
+export async function findBackupParcels(lonLat: Position, signal?: AbortSignal): Promise<ParcelLookup> {
+  const { features, snapshotDate } = await backupFeatures(lonLat, signal);
+  const tag = (p: Parcel): Parcel => ({ ...p, origin: 'backup', ...(snapshotDate ? { snapshotDate } : {}) });
+  const at = normaliseParcels(features, lonLat, 'intersects').filter((p) => p.distanceM < INTERSECTS_M);
+  if (at.length > 0) return { method: 'intersects', candidates: at.slice(0, 10).map(tag) };
+  const near = normaliseParcels(features, lonLat, 'buffer').filter((p) => p.distanceM <= PARCEL_BUFFER_M);
+  return { method: 'buffer', candidates: near.slice(0, 20).map(tag) };
+}
+
+/** An exact address point with no lot in ParcelMap BC: the municipality's lot map, else an estimated outline. */
+async function municipalOrEstimate(q: LotQuery, others: Parcel[], signal?: AbortSignal): Promise<ParcelLookup> {
   const source = lotSourceFor(q.jurisdiction);
   if (source) {
     try {

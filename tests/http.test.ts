@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HttpError, TimeoutError, clearHttpCache, getJson, isAbortError } from '../src/data/http';
+import { HttpError, TimeoutError, clearHttpCache, getGzipJson, getJson, isAbortError } from '../src/data/http';
 
 const fetchMock = vi.fn();
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -85,5 +85,31 @@ describe('getJson', () => {
   it('passes network TypeErrors through untouched (the WFS JSONP fallback relies on this)', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(getJson('https://x.test/h')).rejects.toBeInstanceOf(TypeError);
+  });
+});
+
+describe('getGzipJson', () => {
+  const gzip = (text: string) => new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+
+  it('unzips a gzipped file served as plain bytes', async () => {
+    fetchMock.mockResolvedValue(new Response(gzip(JSON.stringify({ features: [1, 2] })), { headers: { 'Content-Type': 'application/gzip' } }));
+    expect(await getGzipJson('https://x.test/t.json.gz')).toEqual({ features: [1, 2] });
+  });
+
+  it('reads one a proxy has already unzipped', async () => {
+    fetchMock.mockResolvedValue(new Response('{"features":[]}'));
+    expect(await getGzipJson('https://x.test/u.json.gz')).toEqual({ features: [] });
+  });
+
+  it('gives null for a missing file, and remembers it', async () => {
+    fetchMock.mockResolvedValue(new Response('Not found', { status: 404 }));
+    expect(await getGzipJson('https://x.test/none.json.gz')).toBeNull();
+    expect(await getGzipJson('https://x.test/none.json.gz')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects on other HTTP errors', async () => {
+    fetchMock.mockResolvedValue(new Response('down', { status: 503 }));
+    await expect(getGzipJson('https://x.test/down.json.gz')).rejects.toBeInstanceOf(HttpError);
   });
 });

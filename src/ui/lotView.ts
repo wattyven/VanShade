@@ -39,12 +39,19 @@ export function renderLot(els: LotViewElements, model: LotViewModel) {
   els.notices.replaceChildren(
     ...model.notices.map((n) => {
       const li = document.createElement('li');
-      li.textContent = n === 'approximate-lines' && parcel.sourceName ? copy.municipalLines(parcel.sourceName) : copy.notices[n];
+      li.textContent = n === 'approximate-lines' ? linesNotice(parcel) : copy.notices[n];
       li.dataset.notice = n;
       return li;
     }),
   );
   renderSwitcher(els, model);
+}
+
+/** The lot-lines caveat, naming where the outline came from. */
+export function linesNotice(p: Parcel): string {
+  if (p.origin === 'backup') return copy.backupLines(p.snapshotDate);
+  if (p.origin === 'municipal' && p.sourceName) return copy.municipalLines(p.sourceName);
+  return copy.notices['approximate-lines'];
 }
 
 /** Adds or replaces one fact row, keyed so later phases can update it in place. `more`: in the details disclosure. */
