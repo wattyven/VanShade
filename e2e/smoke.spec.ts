@@ -262,9 +262,13 @@ test('Basic views: afternoon shade and one day, each with its own settings and l
   // On the map, the time moves shadows of its own; + and −, the wheel and Reset view zoom it.
   await page.locator('input[name="view"][value="map"]').check({ force: true });
   const map = page.locator('#lot-canvas');
-  for (const [minute, label] of [['540', '09:00'], ['1020', '17:00']] as const) {
-    await page.locator('#tl-time').fill(minute);
-    await page.locator('#tl-time').dispatchEvent('input');
+  // An hour after sunrise and an hour before sunset: the slider only spans daylight, which is short in December.
+  const slider = page.locator('#tl-time');
+  const [first, last] = [Number(await slider.getAttribute('min')), Number(await slider.getAttribute('max'))];
+  for (const minute of [first + 60, last - 60].map((m) => Math.round(m / 5) * 5)) {
+    await slider.fill(String(minute));
+    await slider.dispatchEvent('input');
+    const label = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
     await expect(map).toHaveAttribute('data-shadows', label);
   }
   const pin = page.locator('.spot-pin[data-kind="sunniest"]');
